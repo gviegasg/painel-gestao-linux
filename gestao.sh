@@ -139,6 +139,160 @@ modulo_github_cli() {
     read -p "Pressione Enter para voltar ao painel."
 }
 
+configurar_zram() {
+    while true; do
+        clear
+        echo -e "${CYAN}=== 💾 GERENCIAR TAMANHO DO ZRAM (SWAP) ===${SEM_COR}"
+        echo -e "${AMARELO}📊 Status Atual do ZRAM:${SEM_COR}"
+        if command -v zramctl >/dev/null 2>&1; then
+            local STATUS_ZRAM
+            STATUS_ZRAM=$(zramctl 2>/dev/null)
+            if [ -n "$STATUS_ZRAM" ]; then
+                echo "$STATUS_ZRAM"
+            else
+                echo -e "${AMARELO}Nenhum dispositivo ZRAM ativo no momento.${SEM_COR}"
+            fi
+        else
+            echo -e "${VERMELHO}Comando 'zramctl' não encontrado no sistema.${SEM_COR}"
+        fi
+        echo -e "-------------------------------------------"
+        echo -e "${VERDE}1)${SEM_COR} Definir ZRAM para 2 GB (zstd)"
+        echo -e "${VERDE}2)${SEM_COR} Definir ZRAM para 4 GB (zstd)"
+        echo -e "${VERDE}3)${SEM_COR} Definir ZRAM para 6 GB (zstd)"
+        echo -e "${VERDE}4)${SEM_COR} Definir ZRAM para 8 GB (zstd)"
+        echo -e "${VERDE}5)${SEM_COR} Definir ZRAM para 12 GB (zstd)"
+        echo -e "${VERMELHO}0)${SEM_COR} Voltar ao Menu Principal"
+        echo -e "-------------------------------------------"
+        read -p "Selecione o tamanho desejado para o ZRAM: " ZRAM_OP
+
+        local TAMANHO_GB=""
+        case $ZRAM_OP in
+            1) TAMANHO_GB=2 ;;
+            2) TAMANHO_GB=4 ;;
+            3) TAMANHO_GB=6 ;;
+            4) TAMANHO_GB=8 ;;
+            5) TAMANHO_GB=12 ;;
+            0) return ;;
+            *)
+                echo -e "${VERMELHO}Opção inválida.${SEM_COR}"
+                sleep 1
+                continue
+                ;;
+        esac
+
+        local MODO_ZRAM=""
+        if [ -f /etc/systemd/zram-generator.conf ] && systemctl is-active --quiet systemd-zram-setup@zram0.service 2>/dev/null; then
+            MODO_ZRAM="zram-generator"
+        elif [ -f /usr/bin/init-zram-swapping ]; then
+            MODO_ZRAM="zram-config"
+        elif [ -f /etc/systemd/zram-generator.conf ] || [ -f /usr/lib/systemd/zram-generator.conf ] || [ -x /usr/lib/systemd/system-generators/systemd-zram-generator ] || [ -x /lib/systemd/system-generators/systemd-zram-generator ]; then
+            MODO_ZRAM="zram-generator"
+        fi
+
+        local DATA_BKP
+        DATA_BKP=$(date +%Y%m%d_%H%M%S)
+
+        if [ "$MODO_ZRAM" = "zram-config" ]; then
+            local ARQ_ZRAM="/usr/bin/init-zram-swapping"
+            local BACKUP="${ARQ_ZRAM}.bak.${DATA_BKP}"
+            local TAMANHO_BYTES=$((TAMANHO_GB * 1024 * 1024 * 1024))
+
+            echo -e "${CYAN}🔍 Detectado: zram-config (${ARQ_ZRAM})${SEM_COR}"
+            if ! sudo cp "$ARQ_ZRAM" "$BACKUP"; then
+                echo -e "${VERMELHO}❌ Erro ao criar backup de ${ARQ_ZRAM}. Operação cancelada.${SEM_COR}"
+                echo ""
+                read -p "Pressione Enter para continuar..."
+                continue
+            fi
+            echo -e "${VERDE}✅ Backup salvo em: ${BACKUP}${SEM_COR}"
+
+            if ! printf '%s\n' \
+                '#!/bin/sh' \
+                "# Gerenciado pelo Painel de Gestão (gestao.sh) - ZRAM: ${TAMANHO_GB}GB (zstd)" \
+                '' \
+                'modprobe zram' \
+                '' \
+                'if [ ! -e /dev/zram0 ]; then' \
+                '    exit 1' \
+                'fi' \
+                '' \
+                'echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true' \
+                "echo ${TAMANHO_BYTES} > /sys/block/zram0/disksize" \
+                'mkswap /dev/zram0 >/dev/null' \
+                'swapon -p 5 /dev/zram0' \
+                | sudo tee "$ARQ_ZRAM" > /dev/null; then
+                echo -e "${VERMELHO}❌ Falha ao gravar ${ARQ_ZRAM}.${SEM_COR}"
+                echo ""
+                read -p "Pressione Enter para continuar..."
+                continue
+            fi
+            sudo chmod +x "$ARQ_ZRAM"
+
+            echo -e "${CYAN}🔄 Tentando reiniciar o ZRAM a quente para ${TAMANHO_GB} GB (zstd)...${SEM_COR}"
+            if sudo systemctl restart zram-config 2>/dev/null; then
+                echo -e "${VERDE}✅ ZRAM atualizado para ${TAMANHO_GB} GB (zstd) com sucesso!${SEM_COR}"
+            elif sudo swapoff /dev/zram0 2>/dev/null && echo 1 | sudo tee /sys/block/zram0/reset >/dev/null 2>&1 && sudo "$ARQ_ZRAM" >/dev/null 2>&1; then
+                echo -e "${VERDE}✅ ZRAM atualizado para ${TAMANHO_GB} GB (zstd) com sucesso!${SEM_COR}"
+            else
+                if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '/dev/zram0'; then
+                    sudo swapon -p 5 /dev/zram0 2>/dev/null || true
+                fi
+                echo -e "${AMARELO}⚠️  O dispositivo ZRAM está ocupado no momento e não pôde ser reiniciado a quente.${SEM_COR}"
+                echo -e "${CYAN}ℹ️  A alteração para ${TAMANHO_GB} GB (zstd) foi salva e será aplicada automaticamente no próximo boot.${SEM_COR}"
+            fi
+
+        elif [ "$MODO_ZRAM" = "zram-generator" ]; then
+            local ARQ_ZRAM="/etc/systemd/zram-generator.conf"
+            local TAMANHO_MB=$((TAMANHO_GB * 1024))
+
+            echo -e "${CYAN}🔍 Detectado: systemd-zram-generator (${ARQ_ZRAM})${SEM_COR}"
+            if [ -f "$ARQ_ZRAM" ]; then
+                local BACKUP="${ARQ_ZRAM}.bak.${DATA_BKP}"
+                if ! sudo cp "$ARQ_ZRAM" "$BACKUP"; then
+                    echo -e "${VERMELHO}❌ Erro ao criar backup de ${ARQ_ZRAM}. Operação cancelada.${SEM_COR}"
+                    echo ""
+                    read -p "Pressione Enter para continuar..."
+                    continue
+                fi
+                echo -e "${VERDE}✅ Backup salvo em: ${BACKUP}${SEM_COR}"
+            fi
+
+            if ! printf '%s\n' \
+                "# Gerenciado pelo Painel de Gestão (gestao.sh) - ZRAM: ${TAMANHO_GB}GB (zstd)" \
+                '[zram0]' \
+                "zram-size = ${TAMANHO_MB}" \
+                'compression-algorithm = zstd' \
+                'swap-priority = 100' \
+                'fs-type = swap' \
+                | sudo tee "$ARQ_ZRAM" > /dev/null; then
+                echo -e "${VERMELHO}❌ Falha ao gravar ${ARQ_ZRAM}.${SEM_COR}"
+                echo ""
+                read -p "Pressione Enter para continuar..."
+                continue
+            fi
+
+            echo -e "${CYAN}🔄 Tentando reiniciar o ZRAM a quente para ${TAMANHO_GB} GB (zstd)...${SEM_COR}"
+            sudo systemctl daemon-reload 2>/dev/null
+            if sudo systemctl stop dev-zram0.swap 2>/dev/null && sudo systemctl restart systemd-zram-setup@zram0.service 2>/dev/null && sudo systemctl start dev-zram0.swap 2>/dev/null; then
+                echo -e "${VERDE}✅ ZRAM atualizado para ${TAMANHO_GB} GB (zstd) com sucesso!${SEM_COR}"
+            else
+                if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '/dev/zram0'; then
+                    sudo systemctl start dev-zram0.swap 2>/dev/null || sudo swapon /dev/zram0 2>/dev/null || true
+                fi
+                echo -e "${AMARELO}⚠️  O dispositivo ZRAM está ocupado no momento e não pôde ser reiniciado a quente.${SEM_COR}"
+                echo -e "${CYAN}ℹ️  A alteração para ${TAMANHO_GB} GB (zstd) foi salva e será aplicada automaticamente no próximo boot.${SEM_COR}"
+            fi
+
+        else
+            echo -e "${VERMELHO}❌ Nenhum serviço ZRAM compatível foi detectado no sistema.${SEM_COR}"
+            echo -e "${AMARELO}Arquivos verificados: /usr/bin/init-zram-swapping e /etc/systemd/zram-generator.conf${SEM_COR}"
+        fi
+
+        echo ""
+        read -p "Pressione Enter para continuar..."
+    done
+}
+
 # --- LOOP PRINCIPAL DO MENU ---
 
 while true; do
@@ -161,6 +315,7 @@ while true; do
     echo -e "${CYAN}12)${SEM_COR} Editar este Menu (Nano)"
     echo -e "${VERDE}13)${SEM_COR} GitHub CLI (Repositórios e Status)"
     echo -e "${AMARELO}14)${SEM_COR} Seek and Fix (Auto-Diagnóstico e Reparo IA)"
+    echo -e "${VERDE}15)${SEM_COR} Gerenciar Tamanho do ZRAM (Swap)"
     echo -e "${VERMELHO}0)${SEM_COR} Sair"
     echo -e "${AZUL}==========================================${SEM_COR}"
     read -p "Selecione uma opção: " OPCAO
@@ -180,6 +335,7 @@ while true; do
         12) editar_proprio_script ;;
         13) modulo_github_cli ;;
 	14) iniciar_seek_and_fix ;;
+        15) configurar_zram ;;
         0) echo "Encerrando painel..."; exit 0 ;;
         *) echo "Opção inválida."; sleep 1 ;;
     esac
