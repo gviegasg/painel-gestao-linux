@@ -11,8 +11,11 @@ VERMELHO='\033[0;31m'
 CYAN='\033[0;36m'
 SEM_COR='\033[0m'
 
+# --- RESTAURAÇÃO SEGURA DO CURSOR ---
+trap 'tput cnorm 2>/dev/null || true' EXIT INT TERM
+
 # --- CARREGAMENTO DOS MÓDULOS ---
-for MODULO in energia.sh sistema.sh ia.sh estudos.sh jogos.sh; do
+for MODULO in ui.sh energia.sh sistema.sh ia.sh estudos.sh jogos.sh; do
     if [ -r "${SCRIPT_DIR}/modulos/${MODULO}" ]; then
         # shellcheck source=/dev/null
         source "${SCRIPT_DIR}/modulos/${MODULO}"
@@ -22,36 +25,51 @@ for MODULO in energia.sh sistema.sh ia.sh estudos.sh jogos.sh; do
     fi
 done
 
-editar_proprio_script() {
-    clear
+_cabecalho_editor() {
     echo -e "${CYAN}=== 📝 EDITAR SCRIPT / MÓDULOS (NANO) ===${SEM_COR}"
-    echo -e "${VERDE}1)${SEM_COR} Menu Principal (gestao.sh)"
-    echo -e "${VERDE}2)${SEM_COR} Módulo Sistema / ZRAM / Ficha (modulos/sistema.sh)"
-    echo -e "${VERDE}3)${SEM_COR} Módulo Energia / Bateria (modulos/energia.sh)"
-    echo -e "${VERDE}4)${SEM_COR} Módulo IA / Antigravity (modulos/ia.sh)"
-    echo -e "${VERDE}5)${SEM_COR} Módulo Estudos / GitHub (modulos/estudos.sh)"
-    echo -e "${VERDE}6)${SEM_COR} Módulo Jogos (modulos/jogos.sh)"
-    echo -e "${VERMELHO}0)${SEM_COR} Voltar ao Menu Principal"
-    echo -e "------------------------------------------"
-    read -p "Qual arquivo deseja editar? " ED_OP
+    echo -e "------------------------------------------------------------"
+}
 
-    case $ED_OP in
-        1) nano "${SCRIPT_DIR}/gestao.sh" ;;
-        2) nano "${SCRIPT_DIR}/modulos/sistema.sh" ;;
-        3) nano "${SCRIPT_DIR}/modulos/energia.sh" ;;
-        4) nano "${SCRIPT_DIR}/modulos/ia.sh" ;;
-        5) nano "${SCRIPT_DIR}/modulos/estudos.sh" ;;
-        6) nano "${SCRIPT_DIR}/modulos/jogos.sh" ;;
-        0) return ;;
-        *) echo -e "${VERMELHO}Opção inválida.${SEM_COR}"; sleep 1 ;;
-    esac
+editar_proprio_script() {
+    if ! command -v nano >/dev/null 2>&1; then
+        echo -e "${VERMELHO}❌ Editor 'nano' não encontrado.${SEM_COR}"
+        read -p "Pressione Enter para voltar."
+        return 1
+    fi
+
+    local -a ITENS=(
+        "main|Menu Principal (gestao.sh)"
+        "ui|Módulo UI / Setas / Log (modulos/ui.sh)"
+        "sistema|Módulo Sistema / ZRAM / Backup / Ficha (modulos/sistema.sh)"
+        "energia|Módulo Energia / Bateria (modulos/energia.sh)"
+        "ia|Módulo IA Local (modulos/ia.sh)"
+        "estudos|Módulo Estudos / Dev / GitHub (modulos/estudos.sh)"
+        "jogos|Módulo Jogos (modulos/jogos.sh)"
+        "voltar|⬅️  Voltar ao Menu Principal"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_editor" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        case "$MENU_ESCOLHA" in
+            main)    nano "${SCRIPT_DIR}/gestao.sh" ;;
+            ui)      nano "${SCRIPT_DIR}/modulos/ui.sh" ;;
+            sistema) nano "${SCRIPT_DIR}/modulos/sistema.sh" ;;
+            energia) nano "${SCRIPT_DIR}/modulos/energia.sh" ;;
+            ia)      nano "${SCRIPT_DIR}/modulos/ia.sh" ;;
+            estudos) nano "${SCRIPT_DIR}/modulos/estudos.sh" ;;
+            jogos)   nano "${SCRIPT_DIR}/modulos/jogos.sh" ;;
+            voltar|"") return ;;
+        esac
+    done
 }
 
 # --- INTERFACE DE LINHA DE COMANDO (MODO CLI DIRETO) ---
 exibir_ajuda_cli() {
     echo -e "${CYAN}Uso:${SEM_COR} $(basename "$0") [comando] [opções]"
     echo ""
-    echo -e "${AMARELO}Sem argumentos:${SEM_COR} abre o painel interativo completo."
+    echo -e "${AMARELO}Sem argumentos:${SEM_COR} abre o painel interativo (navegação por setas ↑/↓)."
     echo ""
     echo -e "${AMARELO}Comandos diretos (CLI):${SEM_COR}"
     echo -e "  ${VERDE}status${SEM_COR}                          Mostra telemetria rápida (CPU, RAM, ZRAM, Bateria)"
@@ -61,9 +79,12 @@ exibir_ajuda_cli() {
     echo -e "  ${VERDE}perfil${SEM_COR} [performance|equilibrado|eco|status]"
     echo -e "                                  Exibe ou altera o perfil de energia (powerprofilesctl)"
     echo -e "  ${VERDE}ficha${SEM_COR} [--salvar]                Exibe a ficha técnica para venda (e salva se --salvar)"
-    echo -e "  ${VERDE}agy${SEM_COR} [diagnostico|chat|continue|usage|<pergunta>]"
-    echo -e "                                  Atalho direto para o Antigravity CLI"
     echo -e "  ${VERDE}manutencao${SEM_COR}                      Executa apt update + upgrade + autoremove"
+    echo -e "  ${VERDE}limpeza${SEM_COR}                         Executa limpeza profunda (APT/Flatpak/Journalctl/pip)"
+    echo -e "  ${VERDE}servicos${SEM_COR} [falhas|erros]         Lista serviços com falha ou erros do boot"
+    echo -e "  ${VERDE}rede${SEM_COR} [resumo|portas]            Exibe resumo de rede ou portas em escuta (ss)"
+    echo -e "  ${VERDE}backup${SEM_COR}                          Cria backup compactado em backups_emergencia/"
+    echo -e "  ${VERDE}log${SEM_COR}                             Exibe últimas ações registradas em logs/gestao.log"
     echo -e "  ${VERDE}help${SEM_COR}                            Exibe esta ajuda"
 }
 
@@ -105,27 +126,35 @@ executar_cli() {
                 ficha_tecnica_venda --no-prompt
             fi
             ;;
-        agy|antigravity)
-            case "${1,,}" in
-                ""|chat)
-                    verificar_agy && agy
-                    ;;
-                continue|c|-c)
-                    verificar_agy && agy -c
-                    ;;
-                diagnostico|diag|logs)
-                    diagnostico_logs_agy
-                    ;;
-                usage|cota)
-                    verificar_agy && agy usage
-                    ;;
-                *)
-                    executar_prompt_com_fallback "$*"
-                    ;;
-            esac
-            ;;
         manutencao|update)
             manutencao_sistema --no-prompt
+            ;;
+        limpeza)
+            manutencao_sistema --limpeza
+            ;;
+        servicos|systemd)
+            if [ "${1,,}" = "erros" ]; then
+                modulo_servicos_logs --erros
+            else
+                modulo_servicos_logs --falhas
+            fi
+            ;;
+        rede)
+            if [ "${1,,}" = "portas" ]; then
+                status_rede --portas
+            else
+                status_rede --resumo
+            fi
+            ;;
+        backup)
+            modulo_backup_sync --local
+            ;;
+        log|logs)
+            if [ -r "$LOG_ARQUIVO" ] && [ -s "$LOG_ARQUIVO" ]; then
+                tail -n 30 "$LOG_ARQUIVO"
+            else
+                echo "Nenhum registro encontrado em ${LOG_ARQUIVO}."
+            fi
             ;;
         help|-h|--help)
             exibir_ajuda_cli
@@ -144,60 +173,71 @@ if [ $# -gt 0 ]; then
     exit $?
 fi
 
-# --- LOOP PRINCIPAL DO MENU INTERATIVO ---
-while true; do
-    clear
+# --- CABEÇALHO DO MENU PRINCIPAL (COM MINI-DASHBOARD) ---
+_cabecalho_principal() {
     echo -e "${AZUL}============================================================"
     echo -e "              PAINEL DE GESTÃO - ZORIN OS                   "
     echo -e "                 Analista: gviegasg                         "
     echo -e "============================================================${SEM_COR}"
     exibir_mini_dashboard
     echo -e "${AZUL}------------------------------------------------------------${SEM_COR}"
-    echo -e "${AMARELO}[ Sistema & Hardware ]${SEM_COR}"
-    echo -e " ${VERDE}2)${SEM_COR}  Manutenção (Update + Limpeza)"
-    echo -e " ${VERDE}3)${SEM_COR}  Saúde do Sistema (CPU, Bateria, RAM)"
-    echo -e " ${VERDE}4)${SEM_COR}  Energia e Bateria (Perfil / Limite 80% / Saúde)"
-    echo -e " ${VERDE}5)${SEM_COR}  Status de Rede e IP"
-    echo -e " ${VERDE}6)${SEM_COR}  Monitor de Processos (htop)"
-    echo -e " ${VERDE}15)${SEM_COR} Gerenciar Tamanho do ZRAM (Swap)"
-    echo -e " ${CYAN}16)${SEM_COR} Ficha Técnica para Venda (Resumo Completo)"
-    echo -e "${AMARELO}[ Estudos & Desenvolvimento ]${SEM_COR}"
-    echo -e " ${VERDE}1)${SEM_COR}  Iniciar Ambiente (Brave + VS Code)"
-    echo -e " ${CYAN}7)${SEM_COR}  Módulo ADS (Python + SQL)"
-    echo -e " ${AMARELO}8)${SEM_COR}  Guia de Atalhos Rápidos"
-    echo -e " ${CYAN}12)${SEM_COR} Editar este Menu / Módulos (Nano)"
-    echo -e " ${VERDE}13)${SEM_COR} GitHub CLI (Repositórios e Status)"
-    echo -e "${AMARELO}[ IA & Automação ]${SEM_COR}"
-    echo -e " ${CYAN}9)${SEM_COR}  Chat com LLM Local (Ollama Llama 3.2)"
-    echo -e " ${AMARELO}14)${SEM_COR} Seek and Fix (Auto-Diagnóstico e Reparo IA)"
-    echo -e " ${CYAN}17)${SEM_COR} Antigravity CLI (agy - Chat & Diagnóstico de Logs)"
-    echo -e "${AMARELO}[ Jogos & Treinamento ]${SEM_COR}"
-    echo -e " ${AMARELO}10)${SEM_COR} RPG: A Fortaleza dos Servidores (Linux)"
-    echo -e " ${AMARELO}11)${SEM_COR} RPG: O Oráculo dos Dados (Python/SQL)"
-    echo -e "${AZUL}------------------------------------------------------------${SEM_COR}"
-    echo -e " ${VERMELHO}0)${SEM_COR}  Sair"
-    echo -e "${AZUL}============================================================${SEM_COR}"
-    read -p "Selecione uma opção: " OPCAO
+}
 
-    case $OPCAO in
-        1) iniciar_ambiente ;;
-        2) manutencao_sistema ;;
-        3) saude_hardware ;;
-        4) perfil_energia ;;
-        5) status_rede ;;
-        6) monitor_processos ;;
-        7) executar_modulo_ads ;;
-        8) guia_atalhos ;;
-        9) chat_ollama ;;
-        10) jogar_terminal_linux ;;
-        11) jogar_arena_dev ;;
-        12) editar_proprio_script ;;
-        13) modulo_github_cli ;;
-        14) iniciar_seek_and_fix ;;
-        15) configurar_zram ;;
-        16) ficha_tecnica_venda ;;
-        17) modulo_antigravity_cli ;;
-        0) echo "Encerrando painel..."; exit 0 ;;
-        *) echo "Opção inválida."; sleep 1 ;;
+# --- LOOP PRINCIPAL DO MENU INTERATIVO (NAVEGAÇÃO POR SETAS) ---
+MENU_PRINCIPAL_ITENS=(
+    "HDR:[ Sistema & Hardware ]"
+    "manutencao|🧹 Manutenção, Limpeza Profunda & Disco"
+    "saude|🛡️  Saúde do Sistema (CPU, Bateria, RAM)"
+    "energia|🔋 Energia e Bateria (Perfil / Limite 80% / Saúde)"
+    "zram|💾 Gerenciar Tamanho do ZRAM (Swap)"
+    "servicos|🛠️  Serviços e Erros do Sistema (systemd)"
+    "rede|🌐 Diagnóstico de Rede, Portas & Velocidade"
+    "htop|📊 Monitor de Processos (htop)"
+    "backup|📦 Backup & Sync dos Scripts / Dotfiles"
+    "ficha|📋 Ficha Técnica para Venda (Resumo Completo)"
+    "HDR:[ Estudos & Desenvolvimento ]"
+    "projetos|💻 Projetos & Ambiente Dev (Estudos / venv / Git)"
+    "ads|🐍 Módulo ADS (Python + SQL)"
+    "github|🐙 GitHub CLI (Repositórios e Status)"
+    "atalhos|📖 Guia de Atalhos Rápidos"
+    "editar|📝 Editar este Menu / Módulos (Nano)"
+    "HDR:[ IA Local & Diagnóstico ]"
+    "ollama|🧠 Chat com LLM Local (Ollama Llama 3.2)"
+    "seek|🔧 Seek and Fix (Auto-Diagnóstico e Reparo IA)"
+    "HDR:[ Jogos & Treinamento ]"
+    "rpg_linux|🎮 RPG: A Fortaleza dos Servidores (Linux)"
+    "rpg_dev|🎲 RPG: O Oráculo dos Dados (Python/SQL)"
+    "sair|🚪 Sair"
+)
+
+POS_PRINCIPAL=0
+while true; do
+    selecionar_menu_setas "_cabecalho_principal" MENU_PRINCIPAL_ITENS "$POS_PRINCIPAL"
+    POS_PRINCIPAL="$MENU_ULTIMO_IDX"
+
+    case "$MENU_ESCOLHA" in
+        manutencao) manutencao_sistema ;;
+        saude)      saude_hardware ;;
+        energia)    perfil_energia ;;
+        zram)       configurar_zram ;;
+        servicos)   modulo_servicos_logs ;;
+        rede)       status_rede ;;
+        htop)       monitor_processos ;;
+        backup)     modulo_backup_sync ;;
+        ficha)      ficha_tecnica_venda ;;
+        projetos)   modulo_projetos_dev ;;
+        ads)        executar_modulo_ads ;;
+        github)     modulo_github_cli ;;
+        atalhos)    guia_atalhos ;;
+        editar)     editar_proprio_script ;;
+        ollama)     chat_ollama ;;
+        seek)       iniciar_seek_and_fix ;;
+        rpg_linux)  jogar_terminal_linux ;;
+        rpg_dev)    jogar_arena_dev ;;
+        sair|"")
+            clear
+            echo "Encerrando painel..."
+            exit 0
+            ;;
     esac
 done

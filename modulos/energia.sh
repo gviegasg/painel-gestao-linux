@@ -1,5 +1,5 @@
 #!/bin/bash
-# Módulo: Energia, Perfil de Desempenho e Limite/Saúde da Bateria
+# Módulo: Energia, Perfil de Desempenho e Limite/Saúde Avançada da Bateria
 
 detectar_bateria() {
     local BAT_DIR=""
@@ -85,6 +85,7 @@ aplicar_perfil_energia() {
     case "${MODO,,}" in
         1|performance|desempenho)
             if powerprofilesctl set performance; then
+                registrar_log "ENERGIA" "Perfil de energia definido para performance"
                 echo -e "${VERDE}✅ Perfil alterado para Performance.${SEM_COR}"
             else
                 echo -e "${VERMELHO}❌ Falha ao definir o perfil Performance.${SEM_COR}"
@@ -93,6 +94,7 @@ aplicar_perfil_energia() {
             ;;
         2|equilibrado|balanced)
             if powerprofilesctl set balanced; then
+                registrar_log "ENERGIA" "Perfil de energia definido para balanced"
                 echo -e "${VERDE}✅ Perfil alterado para Equilibrado.${SEM_COR}"
             else
                 echo -e "${VERMELHO}❌ Falha ao definir o perfil Equilibrado.${SEM_COR}"
@@ -101,6 +103,7 @@ aplicar_perfil_energia() {
             ;;
         3|eco|economia|power-saver)
             if powerprofilesctl set power-saver; then
+                registrar_log "ENERGIA" "Perfil de energia definido para power-saver"
                 echo -e "${VERDE}✅ Perfil alterado para Economia de Energia.${SEM_COR}"
             else
                 echo -e "${VERMELHO}❌ Falha ao definir o perfil Economia de Energia.${SEM_COR}"
@@ -133,10 +136,12 @@ configurar_bateria() {
         return 1
     fi
 
+    registrar_log "ADMIN" "Aplicando limite de bateria em ${BAT_NOME}: ${START_VAL}%-${END_VAL}% (${PERFIL_NOME})"
     echo -e "${CYAN}🔋 Aplicando ${PERFIL_NOME} em ${BAT_NOME}...${SEM_COR}"
     if ! (echo 0 | sudo tee "$BAT_DIR/charge_control_start_threshold" > /dev/null \
         && echo "$END_VAL" | sudo tee "$BAT_DIR/charge_control_end_threshold" > /dev/null \
         && echo "$START_VAL" | sudo tee "$BAT_DIR/charge_control_start_threshold" > /dev/null); then
+        registrar_log "ERRO" "Falha ao gravar limites de carga em ${BAT_NOME}"
         echo -e "${VERMELHO}❌ Falha ao gravar os limites de carga. Verifique suas permissões sudo.${SEM_COR}"
         return 1
     fi
@@ -157,11 +162,13 @@ configurar_bateria() {
         '[Install]' \
         'WantedBy=multi-user.target' \
         | sudo tee "$ARQ_SERVICO" > /dev/null; then
+        registrar_log "ERRO" "Falha ao criar ${ARQ_SERVICO}"
         echo -e "${VERMELHO}❌ Falha ao gravar ${ARQ_SERVICO}.${SEM_COR}"
         return 1
     fi
 
     if sudo systemctl daemon-reload 2>/dev/null && sudo systemctl enable thinkpad-battery-limit.service >/dev/null 2>&1; then
+        registrar_log "OK" "Limite ${START_VAL}%-${END_VAL}% persistido em thinkpad-battery-limit.service"
         echo -e "${VERDE}✅ Serviço thinkpad-battery-limit.service criado e habilitado para o próximo boot!${SEM_COR}"
     else
         echo -e "${AMARELO}⚠️  O arquivo do serviço foi salvo, mas houve erro ao habilitá-lo via systemctl.${SEM_COR}"
@@ -193,44 +200,44 @@ aplicar_limite_bateria_cli() {
     esac
 }
 
+_cabecalho_energia() {
+    local BAT_DIR
+    BAT_DIR=$(detectar_bateria)
+    echo -e "${CYAN}=== 🔋 ENERGIA E BATERIA ===${SEM_COR}"
+    exibir_status_bateria_detalhado "$BAT_DIR"
+    echo -e "------------------------------------------------------------"
+}
+
 perfil_energia() {
     local BAT_DIR
     BAT_DIR=$(detectar_bateria)
 
+    local -a ITENS=(
+        "HDR:⚡ Perfil de Energia (powerprofilesctl):"
+        "perf|Performance"
+        "bal|Equilibrado"
+        "eco|Economia de Energia"
+        "HDR:🔌 Limite de Carga da Bateria (80% Tomada):"
+        "tomada|Modo Tomada (inicia em 75%, para em 80%)"
+        "eq_bat|Modo Equilibrado (inicia em 80%, para em 85%)"
+        "viagem|Modo Viagem (inicia em 95%, para em 100%)"
+        "voltar|⬅️  Voltar ao Menu Principal"
+    )
+    local POS=0
+
     while true; do
+        selecionar_menu_setas "_cabecalho_energia" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
         clear
-        echo -e "${CYAN}=== 🔋 ENERGIA E BATERIA ===${SEM_COR}"
-        exibir_status_bateria_detalhado "$BAT_DIR"
-        echo -e "--------------------------------------------------"
-        echo -e "${AMARELO}⚡ Perfil de Energia (powerprofilesctl):${SEM_COR}"
-        echo -e "${VERDE}1)${SEM_COR} Performance"
-        echo -e "${VERDE}2)${SEM_COR} Equilibrado"
-        echo -e "${VERDE}3)${SEM_COR} Economia de Energia"
-        echo ""
-        echo -e "${AMARELO}🔌 Limite de Carga da Bateria (80% Tomada):${SEM_COR}"
-        echo -e "${VERDE}4)${SEM_COR} Modo Tomada (inicia em 75%, para em 80%)"
-        echo -e "${VERDE}5)${SEM_COR} Modo Equilibrado (inicia em 80%, para em 85%)"
-        echo -e "${VERDE}6)${SEM_COR} Modo Viagem (inicia em 95%, para em 100%)"
-        echo ""
-        echo -e "${VERMELHO}0)${SEM_COR} Voltar ao Menu Principal"
-        echo -e "--------------------------------------------------"
-        read -p "Selecione uma opção: " MOD
-
-        case $MOD in
-            1) aplicar_perfil_energia performance ;;
-            2) aplicar_perfil_energia equilibrado ;;
-            3) aplicar_perfil_energia eco ;;
-            4) configurar_bateria "$BAT_DIR" 75 80 "Modo Tomada (75% - 80%)" ;;
-            5) configurar_bateria "$BAT_DIR" 80 85 "Modo Equilibrado (80% - 85%)" ;;
-            6) configurar_bateria "$BAT_DIR" 95 100 "Modo Viagem (95% - 100%)" ;;
-            0) return ;;
-            *)
-                echo -e "${VERMELHO}Opção inválida.${SEM_COR}"
-                sleep 1
-                continue
-                ;;
+        case "$MENU_ESCOLHA" in
+            perf)   aplicar_perfil_energia performance ;;
+            bal)    aplicar_perfil_energia equilibrado ;;
+            eco)    aplicar_perfil_energia eco ;;
+            tomada) configurar_bateria "$BAT_DIR" 75 80 "Modo Tomada (75% - 80%)" ;;
+            eq_bat) configurar_bateria "$BAT_DIR" 80 85 "Modo Equilibrado (80% - 85%)" ;;
+            viagem) configurar_bateria "$BAT_DIR" 95 100 "Modo Viagem (95% - 100%)" ;;
+            voltar|"") return ;;
         esac
-
         echo ""
         read -p "Pressione Enter para continuar..."
     done

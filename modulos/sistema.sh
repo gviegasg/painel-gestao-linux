@@ -1,5 +1,5 @@
 #!/bin/bash
-# Módulo: Sistema, Hardware, ZRAM e Ficha Técnica
+# Módulo: Sistema, Hardware, Manutenção/Limpeza, Serviços, Rede, Backup, ZRAM e Ficha Técnica
 
 obter_temp_cpu() {
     local ZONA TIPO TEMP_RAW
@@ -54,40 +54,147 @@ exibir_mini_dashboard() {
     echo -e " ${AMARELO}🔋${SEM_COR} ${BAT_RESUMO}"
 }
 
-manutencao_sistema() {
-    local MODO_CLI="$1"
-    echo "🧹 Executando manutenção..."
-    sudo apt update && sudo apt upgrade -y && sudo apt autoremove -y
-    if [ "$MODO_CLI" != "--no-prompt" ]; then
-        read -p "Concluído. Pressione Enter para voltar."
+# --- MANUTENÇÃO, LIMPEZA PROFUNDA & ANÁLISE DE DISCO ---
+
+executar_update_sistema() {
+    echo -e "${CYAN}🔄 Atualizando pacotes APT e removendo dependências órfãs...${SEM_COR}"
+    registrar_log "ADMIN" "Iniciada manutenção APT (update/upgrade/autoremove)"
+    if sudo apt update && sudo apt upgrade -y && sudo apt autoremove -y; then
+        registrar_log "OK" "Manutenção APT concluída com sucesso"
+        echo -e "${VERDE}✅ Sistema atualizado com sucesso!${SEM_COR}"
+    else
+        registrar_log "ERRO" "Falha durante manutenção APT"
+        echo -e "${VERMELHO}❌ Ocorreu um erro durante a atualização APT.${SEM_COR}"
+        return 1
     fi
 }
 
+executar_limpeza_profunda() {
+    echo -e "${CYAN}🧹 Executando Limpeza Profunda do Sistema...${SEM_COR}"
+    registrar_log "ADMIN" "Iniciada limpeza profunda (APT/Flatpak/Journalctl/Cache)"
+
+    echo -e "${AMARELO}1/4 Limpando cache do APT...${SEM_COR}"
+    sudo apt autoremove -y && sudo apt autoclean -y && sudo apt clean
+
+    echo -e "${AMARELO}2/4 Removendo runtimes Flatpak não utilizados...${SEM_COR}"
+    if command -v flatpak >/dev/null 2>&1; then
+        flatpak uninstall --unused -y
+    else
+        echo "   Flatpak não instalado (pulado)."
+    fi
+
+    echo -e "${AMARELO}3/4 Reduzindo logs antigos do journald (mantendo últimos 7 dias)...${SEM_COR}"
+    sudo journalctl --vacuum-time=7d
+
+    echo -e "${AMARELO}4/4 Limpando caches de usuário (pip e thumbnails)...${SEM_COR}"
+    if [ -d "$HOME/.cache/pip" ]; then
+        rm -rf "$HOME/.cache/pip"
+        echo "   Cache pip removido."
+    fi
+    if [ -d "$HOME/.cache/thumbnails" ]; then
+        rm -rf "$HOME/.cache/thumbnails/"*
+        echo "   Cache de miniaturas limpo."
+    fi
+
+    registrar_log "OK" "Limpeza profunda concluída"
+    echo -e "${VERDE}✅ Limpeza profunda concluída!${SEM_COR}"
+    df -h --output=source,size,used,avail,pcent,target / 2>/dev/null
+}
+
+analisar_espaco_disco() {
+    clear
+    echo -e "${CYAN}=== 💽 ANÁLISE DE ESPAÇO EM DISCO ===${SEM_COR}"
+    echo -e "${AMARELO}Partições montadas:${SEM_COR}"
+    df -h -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -h
+    echo ""
+    if command -v ncdu >/dev/null 2>&1; then
+        read -p "Deseja abrir o analisador interativo ncdu na pasta HOME? [s/N]: " ABRIR_NCDU
+        if [ "$ABRIR_NCDU" = "s" ] || [ "$ABRIR_NCDU" = "S" ]; then
+            ncdu "$HOME"
+            return 0
+        fi
+    fi
+    echo -e "${AMARELO}Maiores pastas em ${HOME} (Top 15):${SEM_COR}"
+    du -h --max-depth=1 "$HOME" 2>/dev/null | sort -hr | head -n 15
+}
+
+_cabecalho_manutencao() {
+    echo -e "${CYAN}=== 🧹 MANUTENÇÃO, LIMPEZA PROFUNDA & DISCO ===${SEM_COR}"
+    local USO_RAIZ
+    USO_RAIZ=$(df -h --output=size,avail,pcent / 2>/dev/null | awk 'NR==2 {print $1 " total | " $2 " livres (" $3 " usado)"}')
+    echo -e "${AMARELO}💽 Disco (/):${SEM_COR} ${USO_RAIZ:-N/A}"
+    echo -e "------------------------------------------------------------"
+}
+
+manutencao_sistema() {
+    local MODO_CLI="$1"
+    if [ "$MODO_CLI" = "--no-prompt" ]; then
+        executar_update_sistema
+        return $?
+    elif [ "$MODO_CLI" = "--limpeza" ]; then
+        executar_limpeza_profunda
+        return $?
+    fi
+
+    local -a ITENS=(
+        "update|🔄 Atualização do Sistema (apt update + upgrade + autoremove)"
+        "limpeza|🧹 Limpeza Profunda (APT + Flatpak + Journalctl 7d + Cache pip)"
+        "tudo|⚡ Executar Tudo (Atualização + Limpeza Profunda)"
+        "disco|💽 Análise de Espaço em Disco (df / maiores pastas / ncdu)"
+        "log|📜 Ver Log de Ações Administrativas (~/.scripts/logs/gestao.log)"
+        "voltar|⬅️  Voltar ao Menu Principal"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_manutencao" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        clear
+        case "$MENU_ESCOLHA" in
+            update)  executar_update_sistema ;;
+            limpeza) executar_limpeza_profunda ;;
+            tudo)    executar_update_sistema && echo "" && executar_limpeza_profunda ;;
+            disco)   analisar_espaco_disco ;;
+            log)     mostrar_log_acoes; continue ;;
+            voltar|"") return ;;
+        esac
+        echo ""
+        read -p "Pressione Enter para continuar..."
+    done
+}
+
+# --- SAÚDE DO HARDWARE & MONITOR ---
+
 saude_hardware() {
     local MODO_CLI="$1"
-    echo "🛡️ Relatório de Hardware:"
-    echo "🌡️ Temperatura CPU: $(obter_temp_cpu)"
+    clear
+    echo -e "${CYAN}=== 🛡️  RELATÓRIO DE HARDWARE ===${SEM_COR}"
+    echo -e "🌡️  Temperatura CPU : ${VERDE}$(obter_temp_cpu)${SEM_COR}"
     if command -v upower >/dev/null 2>&1; then
         local BAT_UPOWER
         BAT_UPOWER=$(upower -e 2>/dev/null | grep 'BAT' | head -n 1)
-        [ -n "$BAT_UPOWER" ] && upower -i "$BAT_UPOWER" | grep -E "percentage|capacity"
+        if [ -n "$BAT_UPOWER" ]; then
+            echo -e "${AMARELO}🔋 Bateria (upower):${SEM_COR}"
+            upower -i "$BAT_UPOWER" | grep -E "state|percentage|capacity|energy-rate"
+        fi
     fi
+    echo ""
+    echo -e "${AMARELO}🧠 Memória RAM e Swap:${SEM_COR}"
     free -h
+    if command -v zramctl >/dev/null 2>&1; then
+        echo ""
+        echo -e "${AMARELO}💾 ZRAM:${SEM_COR}"
+        zramctl 2>/dev/null || true
+    fi
     if [ "$MODO_CLI" != "--no-prompt" ]; then
+        echo ""
         read -p "Pressione Enter para voltar."
     fi
 }
 
-status_rede() {
-    echo "🌐 Status de Rede:"
-    ping -c 3 google.com
-    echo "IP Local: $(hostname -I)"
-    read -p "Pressione Enter para voltar."
-}
-
 monitor_processos() {
     if ! command -v htop >/dev/null 2>&1; then
-        echo -e "${VERMELHO}❌ Comando 'htop' não está instalado.${SEM_COR}"
+        echo -e "${VERMELHO}❌ Comando 'htop' não está instalado. Instale com: sudo apt install htop${SEM_COR}"
         read -p "Pressione Enter para voltar."
         return 1
     fi
@@ -96,6 +203,318 @@ monitor_processos() {
     htop
     read -p "Pressione Enter para voltar."
 }
+
+# --- DIAGNÓSTICO DE REDE E PORTAS ---
+
+exibir_resumo_rede() {
+    echo -e "${CYAN}=== 🌐 RESUMO DE REDE ===${SEM_COR}"
+    echo -e "${AMARELO}IP(s) Local(is):${SEM_COR} $(hostname -I 2>/dev/null || echo 'N/A')"
+    local GATEWAY DNS_INFO
+    GATEWAY=$(ip route show default 2>/dev/null | awk '/default/ {print $3 " (via " $5 ")"}' | head -n 1)
+    echo -e "${AMARELO}Gateway Padrão :${SEM_COR} ${GATEWAY:-N/A}"
+    if command -v resolvectl >/dev/null 2>&1; then
+        DNS_INFO=$(resolvectl dns 2>/dev/null | grep -E ':[[:space:]]+[0-9]' | head -n 3)
+    fi
+    if [ -z "$DNS_INFO" ]; then
+        DNS_INFO=$(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null | paste -sd ', ' -)
+    fi
+    echo -e "${AMARELO}Servidores DNS :${SEM_COR} ${DNS_INFO:-N/A}"
+    echo ""
+    echo -e "${AMARELO}Teste de conectividade (ping google.com):${SEM_COR}"
+    ping -c 3 -W 2 google.com 2>/dev/null || echo -e "${VERMELHO}❌ Sem resposta do ping (sem internet ou ICMP bloqueado).${SEM_COR}"
+}
+
+exibir_portas_escuta() {
+    echo -e "${CYAN}=== 🔌 PORTAS LOCAIS EM ESCUTA (TCP/UDP) ===${SEM_COR}"
+    if command -v ss >/dev/null 2>&1; then
+        ss -tulpn 2>/dev/null
+    else
+        echo -e "${VERMELHO}❌ Comando 'ss' não encontrado.${SEM_COR}"
+    fi
+}
+
+teste_velocidade_rede() {
+    echo -e "${CYAN}=== 🚀 TESTE RÁPIDO DE VELOCIDADE ===${SEM_COR}"
+    if command -v speedtest-cli >/dev/null 2>&1; then
+        speedtest-cli --simple
+    elif command -v curl >/dev/null 2>&1; then
+        echo -e "${AMARELO}Medindo download (10 MB via Cloudflare)...${SEM_COR}"
+        local BYTES_S
+        BYTES_S=$(curl -o /dev/null -s --max-time 15 -w '%{speed_download}' 'https://speed.cloudflare.com/__down?bytes=10000000' 2>/dev/null)
+        if [ -n "$BYTES_S" ] && [ "$BYTES_S" != "0.000" ] && [ "$BYTES_S" != "0" ]; then
+            local MBPS
+            MBPS=$(LC_ALL=C awk "BEGIN {printf \"%.2f Mbps\", ($BYTES_S * 8) / 1000000}")
+            echo -e "${VERDE}✅ Velocidade estimada de Download: ${MBPS}${SEM_COR}"
+        else
+            echo -e "${VERMELHO}❌ Não foi possível concluir o teste (verifique sua conexão).${SEM_COR}"
+        fi
+    else
+        echo -e "${VERMELHO}❌ Instale 'curl' ou 'speedtest-cli' para testar velocidade.${SEM_COR}"
+    fi
+}
+
+_cabecalho_rede() {
+    echo -e "${CYAN}=== 🌐 DIAGNÓSTICO DE REDE & PORTAS ===${SEM_COR}"
+    echo -e "${AMARELO}IP Local:${SEM_COR} $(hostname -I 2>/dev/null | awk '{print $1}' || echo 'N/A')"
+    echo -e "------------------------------------------------------------"
+}
+
+status_rede() {
+    local MODO_CLI="$1"
+    if [ "$MODO_CLI" = "--resumo" ]; then
+        exibir_resumo_rede
+        return 0
+    elif [ "$MODO_CLI" = "--portas" ]; then
+        exibir_portas_escuta
+        return 0
+    fi
+
+    local -a ITENS=(
+        "resumo|🌐 Resumo de Rede (IP, Gateway, DNS e Ping)"
+        "portas|🔌 Portas Locais em Escuta (ss -tulpn)"
+        "velocidade|🚀 Teste Rápido de Velocidade de Download"
+        "voltar|⬅️  Voltar ao Menu Principal"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_rede" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        clear
+        case "$MENU_ESCOLHA" in
+            resumo)     exibir_resumo_rede ;;
+            portas)     exibir_portas_escuta ;;
+            velocidade) teste_velocidade_rede ;;
+            voltar|"")  return ;;
+        esac
+        echo ""
+        read -p "Pressione Enter para continuar..."
+    done
+}
+
+# --- SERVIÇOS E ERROS DO SISTEMA (SYSTEMD) ---
+
+_cabecalho_servicos() {
+    echo -e "${CYAN}=== 🛠️  SERVIÇOS E ERROS DO SISTEMA (SYSTEMD) ===${SEM_COR}"
+    local QTD_FALHAS
+    QTD_FALHAS=$(systemctl --failed --no-legend --no-pager 2>/dev/null | grep -c '.')
+    echo -e "${AMARELO}Serviços com falha detectados:${SEM_COR} ${QTD_FALHAS:-0}"
+    echo -e "------------------------------------------------------------"
+}
+
+modulo_servicos_logs() {
+    local MODO_CLI="$1"
+    if [ "$MODO_CLI" = "--falhas" ]; then
+        systemctl --failed --no-pager 2>/dev/null
+        return 0
+    elif [ "$MODO_CLI" = "--erros" ]; then
+        journalctl -p 3 -xb --no-pager 2>/dev/null | tail -n 50
+        return 0
+    fi
+
+    local -a ITENS=(
+        "falhas|❌ Listar Serviços com Falha (systemctl --failed)"
+        "erros|🔥 Últimos Erros Críticos do Boot (journalctl -p 3 -xb)"
+        "painel|🔋 Verificar Serviços do Painel (ZRAM e Bateria)"
+        "reiniciar|🔄 Consultar ou Reiniciar um Serviço Específico"
+        "voltar|⬅️  Voltar ao Menu Principal"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_servicos" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        clear
+        case "$MENU_ESCOLHA" in
+            falhas)
+                echo -e "${CYAN}=== ❌ SERVIÇOS COM FALHA ===${SEM_COR}"
+                systemctl --failed --no-pager 2>/dev/null || echo "Não foi possível consultar o systemd."
+                ;;
+            erros)
+                echo -e "${CYAN}=== 🔥 ÚLTIMOS ERROS DO BOOT (prioridade err+) ===${SEM_COR}"
+                local SAIDA_ERR
+                SAIDA_ERR=$(journalctl -p 3 -xb --no-pager 2>/dev/null | tail -n 50)
+                if [ -n "$SAIDA_ERR" ]; then
+                    echo "$SAIDA_ERR"
+                else
+                    echo -e "${VERDE}✅ Nenhum erro crítico encontrado no boot atual (ou permissão insuficiente).${SEM_COR}"
+                fi
+                ;;
+            painel)
+                echo -e "${CYAN}=== 🔋 SERVIÇOS DO PAINEL ===${SEM_COR}"
+                echo -e "${AMARELO}1) ZRAM:${SEM_COR}"
+                zramctl 2>/dev/null || echo "Inativo"
+                [ -f /usr/local/bin/zram-start.sh ] && echo "   Script ativo: /usr/local/bin/zram-start.sh"
+                echo ""
+                echo -e "${AMARELO}2) Limite de Carga da Bateria (thinkpad-battery-limit.service):${SEM_COR}"
+                if [ -f /etc/systemd/system/thinkpad-battery-limit.service ]; then
+                    systemctl status thinkpad-battery-limit.service --no-pager 2>/dev/null || cat /etc/systemd/system/thinkpad-battery-limit.service
+                else
+                    echo "   Serviço ainda não configurado (use a opção Energia e Bateria)."
+                fi
+                ;;
+            reiniciar)
+                read -p "Nome do serviço systemd (ex.: NetworkManager, bluetooth): " NOME_SVC
+                if [ -n "$NOME_SVC" ]; then
+                    systemctl status "$NOME_SVC" --no-pager 2>/dev/null | head -n 20
+                    echo ""
+                    read -p "Deseja reiniciar '${NOME_SVC}' com sudo? [s/N]: " CONF_RST
+                    if [ "$CONF_RST" = "s" ] || [ "$CONF_RST" = "S" ]; then
+                        registrar_log "ADMIN" "Reiniciando serviço systemd: ${NOME_SVC}"
+                        if sudo systemctl restart "$NOME_SVC"; then
+                            registrar_log "OK" "Serviço reiniciado: ${NOME_SVC}"
+                            echo -e "${VERDE}✅ Serviço '${NOME_SVC}' reiniciado com sucesso!${SEM_COR}"
+                        else
+                            registrar_log "ERRO" "Falha ao reiniciar serviço: ${NOME_SVC}"
+                            echo -e "${VERMELHO}❌ Falha ao reiniciar '${NOME_SVC}'.${SEM_COR}"
+                        fi
+                    fi
+                fi
+                ;;
+            voltar|"") return ;;
+        esac
+        echo ""
+        read -p "Pressione Enter para continuar..."
+    done
+}
+
+# --- BACKUP & SYNC DOS SCRIPTS / DOTFILES ---
+
+executar_backup_local() {
+    local BKP_DIR="${SCRIPT_DIR}/backups_emergencia"
+    local DATA_TAG ARQ_TAR
+    DATA_TAG=$(date +%Y%m%d_%H%M%S)
+    mkdir -p "$BKP_DIR"
+    ARQ_TAR="${BKP_DIR}/backup_dotfiles_${DATA_TAG}.tar.gz"
+
+    echo -e "${CYAN}📦 Gerando backup em ${ARQ_TAR}...${SEM_COR}"
+    registrar_log "BACKUP" "Iniciado backup local em ${ARQ_TAR}"
+
+    local -a FONTES=()
+    [ -f "$HOME/.bashrc" ] && FONTES+=("$HOME/.bashrc")
+    [ -f "$HOME/.profile" ] && FONTES+=("$HOME/.profile")
+    [ -f /usr/local/bin/zram-start.sh ] && FONTES+=("/usr/local/bin/zram-start.sh")
+    [ -f /etc/systemd/system/thinkpad-battery-limit.service ] && FONTES+=("/etc/systemd/system/thinkpad-battery-limit.service")
+
+    if tar -czf "$ARQ_TAR" \
+        --exclude='.git' \
+        --exclude='backups_emergencia' \
+        --exclude='logs' \
+        -C "$HOME" ".scripts" \
+        "${FONTES[@]}" 2>/dev/null; then
+        local TAM_BKP
+        TAM_BKP=$(du -h "$ARQ_TAR" | awk '{print $1}')
+        registrar_log "OK" "Backup criado: ${ARQ_TAR} (${TAM_BKP})"
+        echo -e "${VERDE}✅ Backup salvo com sucesso (${TAM_BKP}): ${ARQ_TAR}${SEM_COR}"
+    else
+        registrar_log "ERRO" "Falha ao criar backup em ${ARQ_TAR}"
+        echo -e "${VERMELHO}❌ Erro ao gerar arquivo de backup.${SEM_COR}"
+        return 1
+    fi
+}
+
+executar_git_sync() {
+    if ! command -v git >/dev/null 2>&1; then
+        echo -e "${VERMELHO}❌ Comando 'git' não instalado.${SEM_COR}"
+        return 1
+    fi
+    if [ ! -d "${SCRIPT_DIR}/.git" ]; then
+        echo -e "${VERMELHO}❌ ${SCRIPT_DIR} não é um repositório Git.${SEM_COR}"
+        return 1
+    fi
+
+    echo -e "${CYAN}🔄 Status do repositório (${SCRIPT_DIR}):${SEM_COR}"
+    git -C "$SCRIPT_DIR" status -s
+    echo ""
+    if [ -z "$(git -C "$SCRIPT_DIR" status --porcelain)" ]; then
+        echo -e "${VERDE}✅ Nenhuma alteração pendente para commit.${SEM_COR}"
+        read -p "Deseja executar apenas 'git push'? [s/N]: " SO_PUSH
+        if [ "$SO_PUSH" = "s" ] || [ "$SO_PUSH" = "S" ]; then
+            git -C "$SCRIPT_DIR" push
+        fi
+        return 0
+    fi
+
+    read -p "Mensagem do commit (Enter para padrão com data): " MSG_COMMIT
+    [ -z "$MSG_COMMIT" ] && MSG_COMMIT="chore: atualização do painel ($(date '+%Y-%m-%d %H:%M'))"
+
+    registrar_log "GIT" "Commit/Sync em ${SCRIPT_DIR}: ${MSG_COMMIT}"
+    git -C "$SCRIPT_DIR" add gestao.sh modulos/ README.md 2>/dev/null || git -C "$SCRIPT_DIR" add -A
+    if git -C "$SCRIPT_DIR" commit -m "$MSG_COMMIT"; then
+        echo -e "${VERDE}✅ Commit criado!${SEM_COR}"
+        read -p "Deseja enviar (git push) para o GitHub agora? [S/n]: " FAZER_PUSH
+        if [ "$FAZER_PUSH" != "n" ] && [ "$FAZER_PUSH" != "N" ]; then
+            if git -C "$SCRIPT_DIR" push; then
+                registrar_log "OK" "Git push concluído com sucesso"
+                echo -e "${VERDE}✅ Sincronizado com o repositório remoto!${SEM_COR}"
+            else
+                registrar_log "ERRO" "Falha no git push"
+                echo -e "${VERMELHO}❌ Falha ao fazer push (verifique internet/autenticação).${SEM_COR}"
+            fi
+        fi
+    else
+        echo -e "${AMARELO}⚠️  Nenhum arquivo novo commitado.${SEM_COR}"
+    fi
+}
+
+_cabecalho_backup() {
+    echo -e "${CYAN}=== 💾 BACKUP & SYNC (SCRIPTS / DOTFILES) ===${SEM_COR}"
+    local QTD_BKPS
+    QTD_BKPS=$(find "${SCRIPT_DIR}/backups_emergencia" -maxdepth 1 -type f 2>/dev/null | wc -l)
+    echo -e "${AMARELO}Backups em backups_emergencia/:${SEM_COR} ${QTD_BKPS}"
+    echo -e "------------------------------------------------------------"
+}
+
+modulo_backup_sync() {
+    local MODO_CLI="$1"
+    if [ "$MODO_CLI" = "--local" ]; then
+        executar_backup_local
+        return $?
+    fi
+
+    local -a ITENS=(
+        "local|📦 Criar Backup Local (scripts + .bashrc + zram + serviço bateria)"
+        "git|☁️  Sincronizar Scripts via Git (commit + push para GitHub)"
+        "listar|📂 Listar Backups em backups_emergencia/"
+        "timeshift|🕒 Snapshots do Sistema (Timeshift)"
+        "voltar|⬅️  Voltar ao Menu Principal"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_backup" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        clear
+        case "$MENU_ESCOLHA" in
+            local)  executar_backup_local ;;
+            git)    executar_git_sync ;;
+            listar)
+                echo -e "${CYAN}=== 📂 BACKUPS EM ${SCRIPT_DIR}/backups_emergencia ===${SEM_COR}"
+                ls -lh "${SCRIPT_DIR}/backups_emergencia" 2>/dev/null || echo "Pasta vazia."
+                ;;
+            timeshift)
+                if command -v timeshift >/dev/null 2>&1; then
+                    echo -e "${CYAN}=== 🕒 TIMESHIFT SNAPSHOTS ===${SEM_COR}"
+                    sudo timeshift --list
+                    echo ""
+                    read -p "Deseja criar um novo snapshot agora? [s/N]: " CRIAR_SNAP
+                    if [ "$CRIAR_SNAP" = "s" ] || [ "$CRIAR_SNAP" = "S" ]; then
+                        registrar_log "ADMIN" "Criando snapshot Timeshift"
+                        sudo timeshift --create --comments "Painel Gestao $(date '+%Y-%m-%d %H:%M')"
+                    fi
+                else
+                    echo -e "${AMARELO}ℹ️  Timeshift não está instalado neste sistema.${SEM_COR}"
+                    echo -e "   Para instalar: ${VERDE}sudo apt install timeshift${SEM_COR}"
+                fi
+                ;;
+            voltar|"") return ;;
+        esac
+        echo ""
+        read -p "Pressione Enter para continuar..."
+    done
+}
+
+# --- ZRAM (SWAP COMPRIMIDO) ---
 
 aplicar_zram() {
     local TAMANHO_GB="$1"
@@ -120,6 +539,7 @@ aplicar_zram() {
 
     local DATA_BKP
     DATA_BKP=$(date +%Y%m%d_%H%M%S)
+    registrar_log "ADMIN" "Solicitada alteração de ZRAM para ${TAMANHO_GB}GB (modo: ${MODO_ZRAM:-desconhecido})"
 
     if [ "$MODO_ZRAM" = "zram-start" ]; then
         local ARQ_ZRAM="/usr/local/bin/zram-start.sh"
@@ -150,11 +570,13 @@ aplicar_zram() {
 
         echo -e "${CYAN}🔄 Tentando reiniciar o ZRAM a quente para ${TAMANHO_GB} GB (zstd)...${SEM_COR}"
         if sudo swapoff /dev/zram0 2>/dev/null && echo 1 | sudo tee /sys/block/zram0/reset >/dev/null 2>&1 && sudo "$ARQ_ZRAM" >/dev/null 2>&1; then
+            registrar_log "OK" "ZRAM atualizado a quente para ${TAMANHO_GB}GB (zram-start.sh)"
             echo -e "${VERDE}✅ ZRAM atualizado para ${TAMANHO_GB} GB (zstd) com sucesso!${SEM_COR}"
         else
             if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '/dev/zram0'; then
                 sudo swapon /dev/zram0 -p 100 2>/dev/null || true
             fi
+            registrar_log "AVISO" "ZRAM salvo (${TAMANHO_GB}GB) para o próximo boot (dispositivo ocupado)"
             echo -e "${AMARELO}⚠️  O dispositivo ZRAM está ocupado no momento e não pôde ser reiniciado a quente.${SEM_COR}"
             echo -e "${CYAN}ℹ️  A alteração para ${TAMANHO_GB} GB (zstd) foi salva e será aplicada automaticamente no próximo boot.${SEM_COR}"
         fi
@@ -193,13 +615,16 @@ aplicar_zram() {
 
         echo -e "${CYAN}🔄 Tentando reiniciar o ZRAM a quente para ${TAMANHO_GB} GB (zstd)...${SEM_COR}"
         if sudo systemctl restart zram-config 2>/dev/null; then
+            registrar_log "OK" "ZRAM atualizado a quente para ${TAMANHO_GB}GB (zram-config)"
             echo -e "${VERDE}✅ ZRAM atualizado para ${TAMANHO_GB} GB (zstd) com sucesso!${SEM_COR}"
         elif sudo swapoff /dev/zram0 2>/dev/null && echo 1 | sudo tee /sys/block/zram0/reset >/dev/null 2>&1 && sudo "$ARQ_ZRAM" >/dev/null 2>&1; then
+            registrar_log "OK" "ZRAM atualizado via reset manual para ${TAMANHO_GB}GB"
             echo -e "${VERDE}✅ ZRAM atualizado para ${TAMANHO_GB} GB (zstd) com sucesso!${SEM_COR}"
         else
             if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '/dev/zram0'; then
                 sudo swapon -p 5 /dev/zram0 2>/dev/null || true
             fi
+            registrar_log "AVISO" "ZRAM salvo (${TAMANHO_GB}GB) para o próximo boot (dispositivo ocupado)"
             echo -e "${AMARELO}⚠️  O dispositivo ZRAM está ocupado no momento e não pôde ser reiniciado a quente.${SEM_COR}"
             echo -e "${CYAN}ℹ️  A alteração para ${TAMANHO_GB} GB (zstd) foi salva e será aplicada automaticamente no próximo boot.${SEM_COR}"
         fi
@@ -233,68 +658,69 @@ aplicar_zram() {
         echo -e "${CYAN}🔄 Tentando reiniciar o ZRAM a quente para ${TAMANHO_GB} GB (zstd)...${SEM_COR}"
         sudo systemctl daemon-reload 2>/dev/null
         if sudo systemctl stop dev-zram0.swap 2>/dev/null && sudo systemctl restart systemd-zram-setup@zram0.service 2>/dev/null && sudo systemctl start dev-zram0.swap 2>/dev/null; then
+            registrar_log "OK" "ZRAM atualizado a quente para ${TAMANHO_GB}GB (zram-generator)"
             echo -e "${VERDE}✅ ZRAM atualizado para ${TAMANHO_GB} GB (zstd) com sucesso!${SEM_COR}"
         else
             if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '/dev/zram0'; then
                 sudo systemctl start dev-zram0.swap 2>/dev/null || sudo swapon /dev/zram0 2>/dev/null || true
             fi
+            registrar_log "AVISO" "ZRAM salvo (${TAMANHO_GB}GB) para o próximo boot (dispositivo ocupado)"
             echo -e "${AMARELO}⚠️  O dispositivo ZRAM está ocupado no momento e não pôde ser reiniciado a quente.${SEM_COR}"
             echo -e "${CYAN}ℹ️  A alteração para ${TAMANHO_GB} GB (zstd) foi salva e será aplicada automaticamente no próximo boot.${SEM_COR}"
         fi
 
     else
+        registrar_log "ERRO" "Nenhum gerenciador ZRAM compatível encontrado"
         echo -e "${VERMELHO}❌ Nenhum serviço ZRAM compatível foi detectado no sistema.${SEM_COR}"
         echo -e "${AMARELO}Arquivos verificados: /usr/local/bin/zram-start.sh, /usr/bin/init-zram-swapping e /etc/systemd/zram-generator.conf${SEM_COR}"
         return 1
     fi
 }
 
-configurar_zram() {
-    while true; do
-        clear
-        echo -e "${CYAN}=== 💾 GERENCIAR TAMANHO DO ZRAM (SWAP) ===${SEM_COR}"
-        echo -e "${AMARELO}📊 Status Atual do ZRAM:${SEM_COR}"
-        if command -v zramctl >/dev/null 2>&1; then
-            local STATUS_ZRAM
-            STATUS_ZRAM=$(zramctl 2>/dev/null)
-            if [ -n "$STATUS_ZRAM" ]; then
-                echo "$STATUS_ZRAM"
-            else
-                echo -e "${AMARELO}Nenhum dispositivo ZRAM ativo no momento.${SEM_COR}"
-            fi
+_cabecalho_zram() {
+    echo -e "${CYAN}=== 💾 GERENCIAR TAMANHO DO ZRAM (SWAP) ===${SEM_COR}"
+    echo -e "${AMARELO}📊 Status Atual do ZRAM:${SEM_COR}"
+    if command -v zramctl >/dev/null 2>&1; then
+        local STATUS_ZRAM
+        STATUS_ZRAM=$(zramctl 2>/dev/null)
+        if [ -n "$STATUS_ZRAM" ]; then
+            echo "$STATUS_ZRAM"
         else
-            echo -e "${VERMELHO}Comando 'zramctl' não encontrado no sistema.${SEM_COR}"
+            echo -e "${AMARELO}Nenhum dispositivo ZRAM ativo no momento.${SEM_COR}"
         fi
-        echo -e "-------------------------------------------"
-        echo -e "${VERDE}1)${SEM_COR} Definir ZRAM para 2 GB (zstd)"
-        echo -e "${VERDE}2)${SEM_COR} Definir ZRAM para 4 GB (zstd)"
-        echo -e "${VERDE}3)${SEM_COR} Definir ZRAM para 6 GB (zstd)"
-        echo -e "${VERDE}4)${SEM_COR} Definir ZRAM para 8 GB (zstd)"
-        echo -e "${VERDE}5)${SEM_COR} Definir ZRAM para 12 GB (zstd)"
-        echo -e "${VERMELHO}0)${SEM_COR} Voltar ao Menu Principal"
-        echo -e "-------------------------------------------"
-        read -p "Selecione o tamanho desejado para o ZRAM: " ZRAM_OP
+    else
+        echo -e "${VERMELHO}Comando 'zramctl' não encontrado no sistema.${SEM_COR}"
+    fi
+    echo -e "------------------------------------------------------------"
+}
 
-        local TAMANHO_GB=""
-        case $ZRAM_OP in
-            1) TAMANHO_GB=2 ;;
-            2) TAMANHO_GB=4 ;;
-            3) TAMANHO_GB=6 ;;
-            4) TAMANHO_GB=8 ;;
-            5) TAMANHO_GB=12 ;;
-            0) return ;;
-            *)
-                echo -e "${VERMELHO}Opção inválida.${SEM_COR}"
-                sleep 1
-                continue
+configurar_zram() {
+    local -a ITENS=(
+        "2|Definir ZRAM para 2 GB (zstd)"
+        "4|Definir ZRAM para 4 GB (zstd)"
+        "6|Definir ZRAM para 6 GB (zstd)"
+        "8|Definir ZRAM para 8 GB (zstd)"
+        "12|Definir ZRAM para 12 GB (zstd)"
+        "voltar|⬅️  Voltar ao Menu Principal"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_zram" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        case "$MENU_ESCOLHA" in
+            2|4|6|8|12)
+                clear
+                aplicar_zram "$MENU_ESCOLHA"
+                echo ""
+                read -p "Pressione Enter para continuar..."
                 ;;
+            voltar|"") return ;;
         esac
-
-        aplicar_zram "$TAMANHO_GB"
-        echo ""
-        read -p "Pressione Enter para continuar..."
     done
 }
+
+# --- FICHA TÉCNICA COMPLETA PARA VENDA ---
 
 ficha_tecnica_venda() {
     local MODO_CLI="$1"
