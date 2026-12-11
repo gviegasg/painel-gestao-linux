@@ -173,7 +173,7 @@ if [ $# -gt 0 ]; then
     exit $?
 fi
 
-# --- CABEÇALHO DO MENU PRINCIPAL (COM MINI-DASHBOARD) ---
+# --- CABEÇALHOS E SUBMENUS POR MÓDULO ---
 _cabecalho_principal() {
     echo -e "${AZUL}============================================================"
     echo -e "              PAINEL DE GESTÃO - ZORIN OS                   "
@@ -181,32 +181,132 @@ _cabecalho_principal() {
     echo -e "============================================================${SEM_COR}"
     exibir_mini_dashboard
     echo -e "${AZUL}------------------------------------------------------------${SEM_COR}"
+    echo -e "${AMARELO}Selecione um módulo:${SEM_COR}"
 }
 
-# --- LOOP PRINCIPAL DO MENU INTERATIVO (NAVEGAÇÃO POR SETAS) ---
+_cabecalho_mod_sistema() {
+    echo -e "${CYAN}=== 🖥️  MÓDULO: SISTEMA & HARDWARE ===${SEM_COR}"
+    exibir_mini_dashboard
+    echo -e "${AZUL}------------------------------------------------------------${SEM_COR}"
+}
+
+menu_sistema_hardware() {
+    local -a ITENS=(
+        "manutencao|🧹 Manutenção, Limpeza Profunda & Disco"
+        "saude|🛡️  Saúde do Sistema (CPU, Bateria, RAM)"
+        "energia|🔋 Energia e Bateria (Perfil / Limite 80% / Saúde)"
+        "zram|💾 Gerenciar Tamanho do ZRAM (Swap)"
+        "servicos|🛠️  Serviços e Erros do Sistema (systemd)"
+        "rede|🌐 Diagnóstico de Rede, Portas & Velocidade"
+        "htop|📊 Monitor de Processos (htop)"
+        "backup|📦 Backup & Sync dos Scripts / Dotfiles"
+        "ficha|📋 Ficha Técnica para Venda (Resumo Completo)"
+        "voltar|⬅️  Voltar aos Módulos"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_mod_sistema" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        case "$MENU_ESCOLHA" in
+            manutencao) manutencao_sistema ;;
+            saude)      saude_hardware ;;
+            energia)    perfil_energia ;;
+            zram)       configurar_zram ;;
+            servicos)   modulo_servicos_logs ;;
+            rede)       status_rede ;;
+            htop)       monitor_processos ;;
+            backup)     modulo_backup_sync ;;
+            ficha)      ficha_tecnica_venda ;;
+            voltar|"")  return ;;
+        esac
+    done
+}
+
+_cabecalho_mod_estudos() {
+    echo -e "${CYAN}=== 💻 MÓDULO: ESTUDOS & DESENVOLVIMENTO ===${SEM_COR}"
+    echo -e "${AZUL}------------------------------------------------------------${SEM_COR}"
+}
+
+menu_estudos_dev() {
+    local -a ITENS=(
+        "projetos|💻 Projetos & Ambiente Dev (Estudos / venv / Git)"
+        "ads|🐍 Módulo ADS (Python + SQL)"
+        "github|🐙 GitHub CLI (Repositórios e Status)"
+        "atalhos|📖 Guia de Atalhos Rápidos"
+        "editar|📝 Editar este Menu / Módulos (Nano)"
+        "voltar|⬅️  Voltar aos Módulos"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_mod_estudos" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        case "$MENU_ESCOLHA" in
+            projetos)  modulo_projetos_dev ;;
+            ads)       executar_modulo_ads ;;
+            github)    modulo_github_cli ;;
+            atalhos)   guia_atalhos ;;
+            editar)    editar_proprio_script ;;
+            voltar|"") return ;;
+        esac
+    done
+}
+
+_cabecalho_mod_ia() {
+    echo -e "${CYAN}=== 🧠 MÓDULO: IA LOCAL & DIAGNÓSTICO ===${SEM_COR}"
+    echo -e "${AZUL}------------------------------------------------------------${SEM_COR}"
+}
+
+menu_ia_local() {
+    local -a ITENS=(
+        "ollama|🧠 Chat com LLM Local (Ollama Llama 3.2)"
+        "seek|🔧 Seek and Fix (Auto-Diagnóstico e Reparo IA)"
+        "voltar|⬅️  Voltar aos Módulos"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_mod_ia" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        case "$MENU_ESCOLHA" in
+            ollama)    chat_ollama ;;
+            seek)      iniciar_seek_and_fix ;;
+            voltar|"") return ;;
+        esac
+    done
+}
+
+_cabecalho_mod_jogos() {
+    echo -e "${CYAN}=== 🎮 MÓDULO: JOGOS & TREINAMENTO ===${SEM_COR}"
+    echo -e "${AZUL}------------------------------------------------------------${SEM_COR}"
+}
+
+menu_jogos() {
+    local -a ITENS=(
+        "rpg_linux|🎮 RPG: A Fortaleza dos Servidores (Linux)"
+        "rpg_dev|🎲 RPG: O Oráculo dos Dados (Python/SQL)"
+        "voltar|⬅️  Voltar aos Módulos"
+    )
+    local POS=0
+
+    while true; do
+        selecionar_menu_setas "_cabecalho_mod_jogos" ITENS "$POS"
+        POS="$MENU_ULTIMO_IDX"
+        case "$MENU_ESCOLHA" in
+            rpg_linux) jogar_terminal_linux ;;
+            rpg_dev)   jogar_arena_dev ;;
+            voltar|"") return ;;
+        esac
+    done
+}
+
+# --- LOOP PRINCIPAL DO MENU INTERATIVO (SELEÇÃO DE MÓDULOS POR SETAS) ---
 MENU_PRINCIPAL_ITENS=(
-    "HDR:[ Sistema & Hardware ]"
-    "manutencao|🧹 Manutenção, Limpeza Profunda & Disco"
-    "saude|🛡️  Saúde do Sistema (CPU, Bateria, RAM)"
-    "energia|🔋 Energia e Bateria (Perfil / Limite 80% / Saúde)"
-    "zram|💾 Gerenciar Tamanho do ZRAM (Swap)"
-    "servicos|🛠️  Serviços e Erros do Sistema (systemd)"
-    "rede|🌐 Diagnóstico de Rede, Portas & Velocidade"
-    "htop|📊 Monitor de Processos (htop)"
-    "backup|📦 Backup & Sync dos Scripts / Dotfiles"
-    "ficha|📋 Ficha Técnica para Venda (Resumo Completo)"
-    "HDR:[ Estudos & Desenvolvimento ]"
-    "projetos|💻 Projetos & Ambiente Dev (Estudos / venv / Git)"
-    "ads|🐍 Módulo ADS (Python + SQL)"
-    "github|🐙 GitHub CLI (Repositórios e Status)"
-    "atalhos|📖 Guia de Atalhos Rápidos"
-    "editar|📝 Editar este Menu / Módulos (Nano)"
-    "HDR:[ IA Local & Diagnóstico ]"
-    "ollama|🧠 Chat com LLM Local (Ollama Llama 3.2)"
-    "seek|🔧 Seek and Fix (Auto-Diagnóstico e Reparo IA)"
-    "HDR:[ Jogos & Treinamento ]"
-    "rpg_linux|🎮 RPG: A Fortaleza dos Servidores (Linux)"
-    "rpg_dev|🎲 RPG: O Oráculo dos Dados (Python/SQL)"
+    "mod_sistema|🖥️  Sistema & Hardware (Manutenção, Bateria, ZRAM, Rede, Backup, Ficha)"
+    "mod_estudos|💻 Estudos & Desenvolvimento (Projetos, ADS, GitHub, Atalhos, Editor)"
+    "mod_ia|🧠 IA Local & Diagnóstico (Ollama Llama 3.2, Seek and Fix)"
+    "mod_jogos|🎮 Jogos & Treinamento (RPG Linux, Arena Dev Python/SQL)"
     "sair|🚪 Sair"
 )
 
@@ -216,24 +316,10 @@ while true; do
     POS_PRINCIPAL="$MENU_ULTIMO_IDX"
 
     case "$MENU_ESCOLHA" in
-        manutencao) manutencao_sistema ;;
-        saude)      saude_hardware ;;
-        energia)    perfil_energia ;;
-        zram)       configurar_zram ;;
-        servicos)   modulo_servicos_logs ;;
-        rede)       status_rede ;;
-        htop)       monitor_processos ;;
-        backup)     modulo_backup_sync ;;
-        ficha)      ficha_tecnica_venda ;;
-        projetos)   modulo_projetos_dev ;;
-        ads)        executar_modulo_ads ;;
-        github)     modulo_github_cli ;;
-        atalhos)    guia_atalhos ;;
-        editar)     editar_proprio_script ;;
-        ollama)     chat_ollama ;;
-        seek)       iniciar_seek_and_fix ;;
-        rpg_linux)  jogar_terminal_linux ;;
-        rpg_dev)    jogar_arena_dev ;;
+        mod_sistema) menu_sistema_hardware ;;
+        mod_estudos) menu_estudos_dev ;;
+        mod_ia)      menu_ia_local ;;
+        mod_jogos)   menu_jogos ;;
         sair|"")
             clear
             echo "Encerrando painel..."
